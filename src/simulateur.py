@@ -11,7 +11,7 @@ Chaque levier reprend le mécanisme chiffré dans les notebooks d'analyse, sans 
     Rythme de lancement                      nouveautés × CA d'une nouveauté de l'exercice          06, 06b
     Assortiment du prototype                 références remises × valeur d'une référence en rayon  06b, 11
     Nouveautés en magasin                    magasins ÷ en ligne ramené à celui des produits anciens 06
-    Frais généraux maîtrisables              personnel, administration, informatique               06
+    Frais généraux maîtrisables              personnel, administration, informatique (palier ou %)  06
     Regroupement par pays                    part de l'administration et de l'informatique          06
     Publicité des magasins                   baisse en %, réaction supposée des ventes             06
     Remises en magasin                       la remise supprimée reste dans le chiffre d'affaires   07, 09
@@ -50,6 +50,7 @@ REGLAGES_FIL_DE_L_EAU = {
                                           # (exclusif avec des lancements supplémentaires : les deux agissent sur le rayon)
     "nouveautes_en_magasin": 0.0,         # part de l'écart comblé (0 à 1)
     "frais_maitrisables": "fil de l'eau", # "fil de l'eau", "gel", "niveau 2020", "niveau 2019" ou une baisse en % (ex. 0.10)
+    "baisse_par_compte": {},              # baisse supplémentaire en %, compte par compte (ex. {"Personnel": 0.05})
     "regroupement_pays": 0.0,             # part de l'administration et de l'informatique économisée (0 à 0.4)
     "baisse_publicite_magasins": 0.0,     # baisse du budget publicitaire des magasins (0 à 1)
     "reaction_ventes_publicite": 0.0,     # variation des ventes des magasins qui en résulte (ex. -0.02)
@@ -68,6 +69,9 @@ def reglages(**modifs):
     inconnus = set(modifs) - set(r)
     if inconnus:
         raise KeyError(f"Réglages inconnus : {sorted(inconnus)}")
+    comptes_inconnus = set(modifs.get("baisse_par_compte", {})) - set(COMPTES_MAITRISABLES)
+    if comptes_inconnus:
+        raise KeyError(f"Comptes inconnus : {sorted(comptes_inconnus)} (possibles : {COMPTES_MAITRISABLES})")
     r.update(modifs)
     return r
 
@@ -251,7 +255,8 @@ def simuler(donnees, base, reglages_):
             cible = b[f"{c} {annee}"].where(b[f"ouverte_en_{ex - 2}"] & (b[f"{c} {annee}"] > 0), fil[c])
         else:
             cible = fil[c] * (1 - float(choix))
-        maitrisables[c] = pd.Series(np.where(mag, np.minimum(cible, fil[c]), fil[c]), index=b.index)
+        baisse = float(r["baisse_par_compte"].get(c, 0.0))
+        maitrisables[c] = pd.Series(np.where(mag, np.minimum(cible, fil[c]) * (1 - baisse), fil[c]), index=b.index)
     apports["frais généraux maîtrisables"] = sum(fil[c] - maitrisables[c] for c in COMPTES_MAITRISABLES)
     bureau = maitrisables["Administration"] + maitrisables["Informatique"]
     economie_pays = np.where(b.pays_plusieurs_magasins, r["regroupement_pays"] * bureau, 0)

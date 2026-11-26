@@ -136,3 +136,23 @@ def test_references_plafonnees_a_la_largeur_du_prototype(donnees):
     r = simulateur.simuler(donnees, base, reglages(references_par_magasin=5_000))
     mag = r[r.type == "Magasins"]
     assert (mag.references_vendues + mag.references_remises <= donnees["largeur_prototype"]).all()
+
+
+@besoin_donnees
+def test_baisse_par_compte(donnees):
+    """Une baisse de 10 % du personnel des magasins rapporte 10 % du personnel prévu des magasins, et rien d'autre."""
+    s, d = simulateur, donnees
+    base = s.base_reconduite(d)
+    sans = s.simuler(d, base, s.reglages())
+    avec = s.simuler(d, base, s.reglages(baisse_par_compte={"Personnel": 0.10}))
+    b, ex = d["boutiques"], d["exercice"]
+    mag = b.type == "Magasins"
+    prevu = (b[f"Personnel {ex}"] * b.type.map(1 + d["hausses"]["Personnel"]))[mag].sum()
+    gain = s.resultat_entreprise(avec) - s.resultat_entreprise(sans)
+    assert abs(gain - 0.10 * prevu) < 1
+    assert avec.loc[~mag.values, "frais_generaux_simules"].equals(sans.loc[~mag.values, "frais_generaux_simules"])
+
+
+def test_compte_inconnu_refuse():
+    with pytest.raises(KeyError):
+        reglages(baisse_par_compte={"Loyers et immobilier": 0.1})
