@@ -9,6 +9,7 @@ Chaque levier reprend le mécanisme chiffré dans les notebooks d'analyse, sans 
 
     Levier                                   Mécanisme                                              Source
     Rythme de lancement                      nouveautés × CA d'une nouveauté de l'exercice          06, 06b
+    Assortiment du prototype                 références remises × valeur d'une référence en rayon  06b, 11
     Nouveautés en magasin                    magasins ÷ en ligne ramené à celui des produits anciens 06
     Frais généraux maîtrisables              personnel, administration, informatique               06
     Regroupement par pays                    part de l'administration et de l'informatique          06
@@ -45,6 +46,8 @@ REGLAGES_FIL_DE_L_EAU = {
     "hausse_charges": "prolongée",        # "prolongée" (hausses du dernier exercice reconduites) ou "gelée"
     # Leviers
     "lancements": None,                   # nombre de nouveautés de l'année ; None = rythme du dernier exercice
+    "references_par_magasin": 0,          # références remises dans chaque magasin, sans dépasser la largeur du prototype
+                                          # (exclusif avec des lancements supplémentaires : les deux agissent sur le rayon)
     "nouveautes_en_magasin": 0.0,         # part de l'écart comblé (0 à 1)
     "frais_maitrisables": "fil de l'eau", # "fil de l'eau", "gel", "niveau 2020", "niveau 2019" ou une baisse en % (ex. 0.10)
     "regroupement_pays": 0.0,             # part de l'administration et de l'informatique économisée (0 à 0.4)
@@ -122,6 +125,19 @@ def preparer(commun, charges, ventes, dim_produit, dim_boutique, exercice):
     rapport_nouveautes = ca_age.loc[True, "Store"] / ca_age.loc[True, "Online"]
     rapport_anciens = ca_age.loc[False, "Store"] / ca_age.loc[False, "Online"]
 
+    # Largeur d'assortiment : références vendues dans l'année, et ce que vaut une référence en rayon
+    b["references_vendues"] = b.id_boutique.map(v.groupby("id_boutique").id_produit.nunique()).fillna(0)
+    est_magasin = b.set_index("id_boutique").type.eq("Magasins")
+    anciens = b.loc[(b.type == "Magasins") & b[f"ouverte_en_{exercice - 2}"], "id_boutique"]
+    couples = (ventes[ventes.id_boutique.isin(anciens) & ventes.annee.isin([exercice - 1, exercice])]
+               .groupby(["id_boutique", "id_produit", "annee"]).ca_net.sum().unstack("annee", fill_value=0))
+    avant, apres = couples.get(exercice - 1, 0), couples.get(exercice, 0)
+    parties, arrivees = (avant > 0) & (apres == 0), (avant == 0) & (apres > 0)
+    ca_net_rotation = apres[arrivees].groupby(level=0).sum().sub(avant[parties].groupby(level=0).sum(), fill_value=0)
+    refs_nettes = arrivees.groupby(level=0).sum() - parties.groupby(level=0).sum()
+    valeur_reference = float((ca_net_rotation / refs_nettes.replace(0, np.nan)).dropna().median())
+    prototype = b[est_magasin.values].sort_values("references_vendues").iloc[-1]
+
     # Pays qui comptent plusieurs magasins : candidats au regroupement des bureaux
     magasins = b[b.type == "Magasins"]
     pays_multi = magasins.pays.value_counts()
@@ -130,7 +146,10 @@ def preparer(commun, charges, ventes, dim_produit, dim_boutique, exercice):
     return {"exercice": exercice, "boutiques": b, "hausses": hausses, "lances": lances,
             "ca_par_nouveaute": v[nouveaute].ca_net.sum() / lances,
             "uplift_nouveautes_magasin": rapport_anciens / rapport_nouveautes - 1,
-            "rapports": {"nouveautés": rapport_nouveautes, "anciens": rapport_anciens}}
+            "rapports": {"nouveautés": rapport_nouveautes, "anciens": rapport_anciens},
+            "valeur_reference": valeur_reference,                       # CA annuel d'une référence nette en rayon
+            "largeur_prototype": int(prototype.references_vendues),      # références vendues par le magasin le plus large
+            "prototype": str(prototype.nom_boutique)}
 
 
 # ---------------------------------------------------------------------------
@@ -173,12 +192,21 @@ def simuler(donnees, base, reglages_):
 
     # --- 2. Assortiment : rythme de lancement et nouveautés en magasin
     n = donnees["lances"] if r["lancements"] is None else r["lancements"]
+    if n > donnees["lances"] and r["references_par_magasin"] > 0:
+        raise ValueError("Choisir une seule stratégie d'assortiment : des lancements supplémentaires "
+                         "ou des références remises dans les magasins, pas les deux.")
     supplement = (n - donnees["lances"]) * donnees["ca_par_nouveaute"] * r["efficacite_nouveaute"]
     part_nouveautes = b.ca_nouveautes / b.ca_nouveautes.sum()
     ca_lancements = supplement * part_nouveautes
     ca_nouveautes_total = b.ca_nouveautes * echelle + ca_lancements
     ca_rayon = np.where(mag, ca_nouveautes_total * r["nouveautes_en_magasin"] * donnees["uplift_nouveautes_magasin"], 0)
-    for nom, delta in [("lancements", ca_lancements), ("nouveautés en magasin", ca_rayon)]:
+    # Assortiment du prototype : chaque magasin remet des références, sans dépasser la largeur du prototype
+    ecart = (donnees.get("largeur_prototype", 0) - b.get("references_vendues", 0)).clip(lower=0)
+    remises_rayon = np.where(mag, np.minimum(r["references_par_magasin"], ecart), 0)
+    ca_references = remises_rayon * donnees.get("valeur_reference", 0.0)
+    b["references_remises"] = remises_rayon
+    for nom, delta in [("lancements", ca_lancements), ("références en magasin", ca_references),
+                       ("nouveautés en magasin", ca_rayon)]:
         ca += delta
         marge += delta * b.taux_marge
         apports[nom] = delta * (b.taux_marge - b.taux_autres_charges)

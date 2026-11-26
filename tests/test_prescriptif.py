@@ -114,3 +114,25 @@ def test_cout_de_lancement_deduit(donnees, depart):
     sans = simulateur.resultat_entreprise(simulateur.simuler(donnees, base, reglages(lancements=552)))
     avec = simulateur.resultat_entreprise(simulateur.simuler(donnees, base, reglages(lancements=552, cout_par_lancement=100_000)))
     assert sans - avec == pytest.approx((552 - 272) * 100_000)
+
+
+@besoin_donnees
+def test_valeur_d_une_reference_et_prototype(donnees):
+    assert donnees["valeur_reference"] == pytest.approx(3_740, rel=0.01)
+    assert donnees["largeur_prototype"] == 1_821
+    assert "Moscow No.2" in donnees["prototype"]
+
+
+@besoin_donnees
+def test_strategies_d_assortiment_exclusives(donnees):
+    base = simulateur.base_reconduite(donnees)
+    with pytest.raises(ValueError):
+        simulateur.simuler(donnees, base, reglages(lancements=552, references_par_magasin=100))
+
+
+@besoin_donnees
+def test_references_plafonnees_a_la_largeur_du_prototype(donnees):
+    base = simulateur.base_reconduite(donnees)
+    r = simulateur.simuler(donnees, base, reglages(references_par_magasin=5_000))
+    mag = r[r.type == "Magasins"]
+    assert (mag.references_vendues + mag.references_remises <= donnees["largeur_prototype"]).all()

@@ -1,16 +1,18 @@
 """
-Application Streamlit du simulateur de scénarios (prescriptif, projet 4).
+Application Streamlit du simulateur de scénarios 2022 (projet 4, Contoso).
 
-L'application ne fait aucun calcul elle-même : elle lit les données préparées, transforme
-chaque curseur en une valeur de `reglages(...)` et appelle le moteur `src/simulateur.py`,
-le même que le notebook 14.
+Une seule page, pensée pour un décideur et lisible sur téléphone :
+  1. un scénario en un clic, ou un objectif de résultat à atteindre ;
+  2. trois chiffres clés et le graphique « d'où vient le gain » ;
+  3. les magasins encore déficitaires ;
+  4. en replis : les réglages fins, le détail par canal et par magasin, l'origine des chiffres.
 
-Prérequis : avoir exécuté les notebooks 00 à 05c (données) et le notebook 14
-(base 2022 enregistrée dans data/outputs/scenarios/base_canal_2022.parquet).
-Le notebook 10 est facultatif : il ajoute la base « Random Forest ».
+L'application ne calcule rien elle-même : elle transforme les choix en réglages et appelle le moteur
+src/simulateur.py, le même que le notebook 14.
 
-En ligne (Streamlit Community Cloud), data/ n'existe pas : l'application lit alors le paquet
-dashboards/donnees/, écrit par python -m src.paquet_app après le notebook 14.
+Sur le poste, elle lit les tables complètes de data/ (notebooks 00 à 05c, puis 14).
+En ligne (Streamlit Community Cloud), data/ n'existe pas : elle lit le paquet dashboards/donnees/,
+écrit par python -m src.paquet_app après le notebook 14.
 
 Lancement, depuis la racine du projet :
     streamlit run dashboards/app_simulateur.py
@@ -31,28 +33,49 @@ from src.simulateur import reglages
 
 EXERCICE = config.EXERCICE                       # 2021 : dernier exercice connu
 ANNEE = EXERCICE + 1                             # 2022 : année simulée
-ORDRE_CANAUX = ["En ligne", "Revendeur", "Magasins"]
+DEPOT = "https://github.com/lezoul/projet4-contoso"
+VERT, VERT_FONCE, OCRE, BRIQUE, GRIS = "#2E5E55", "#17332E", "#E9A23B", "#B5523B", "#5E6B68"
 
-# Scénarios du notebook 14 : ils pré-remplissent les curseurs
+# Scénarios du notebook 14
 SCENARIOS = {
-    "Au fil de l'eau": {},
+    "Sans décision": {},
     "Prudent": dict(frais_maitrisables="gel", remises_magasin="sans le 20 %"),
     "Charges": dict(frais_maitrisables="niveau 2019", baisse_publicite_magasins=0.10, remises_magasin="supprimées"),
     "Assortiment": dict(lancements=552, nouveautes_en_magasin=1.0),
     "Complet": dict(lancements=552, nouveautes_en_magasin=1.0, frais_maitrisables="niveau 2019",
                     baisse_publicite_magasins=0.10, remises_magasin="supprimées"),
 }
-CHOIX_FRAIS = ["fil de l'eau", "gel", "niveau 2020", "niveau 2019", "baisse en %"]
-CHOIX_REMISES = ["maintenues", "sans le 20 %", "supprimées"]
+# Décisions proposées au mode « objectif », chacune telle que chiffrée dans les notebooks 06 à 09
+DECISIONS = [
+    ("Relancer 552 nouveautés par an, le rythme de 2019", dict(lancements=552)),
+    ("Ramener les frais des magasins au niveau de 2019", dict(frais_maitrisables="niveau 2019")),
+    ("Regrouper les bureaux des magasins par pays", dict(regroupement_pays=0.30)),
+    ("Baisser la publicité des magasins de 10 %", dict(baisse_publicite_magasins=0.10)),
+    ("Supprimer les remises en magasin", dict(remises_magasin="supprimées")),
+    ("Mieux placer les nouveautés en magasin", dict(nouveautes_en_magasin=1.0)),
+    ("Plafonner la remise à 10 % en ligne et chez le revendeur", dict(plafond_remise_10_hors_magasin=True)),
+    ("Éviter la moitié des retours", dict(baisse_retours=0.5)),
+]
+CHOIX_FRAIS = {"Au fil de l'eau (hausses prolongées)": "fil de l'eau", "Gelés au niveau de 2021": "gel",
+               "Ramenés au niveau de 2020": "niveau 2020", "Ramenés au niveau de 2019": "niveau 2019"}
+CHOIX_REMISES = {"Maintenues": "maintenues", "Sans les remises à 20 %": "sans le 20 %", "Supprimées": "supprimées"}
+STRATEGIES = ["Aucune", "Nouvelles références", "Assortiment du prototype"]
 
 
 # ---------------------------------------------------------------------------
-# Mise en forme
+# Mise en forme à la française
 # ---------------------------------------------------------------------------
 def m_dollars(valeur, decimales=1, signe=False):
-    """Montant en millions de dollars, virgule française : 12,3 M$."""
     texte = f"{valeur / 1e6:{'+' if signe else ''},.{decimales}f}".replace(",", " ").replace(".", ",")
     return f"{texte} M$"
+
+
+def dollars(valeur):
+    return f"{valeur:,.0f} $".replace(",", " ")
+
+
+def entier(valeur):
+    return f"{valeur:,.0f}".replace(",", " ")
 
 
 def md(texte):
@@ -60,21 +83,11 @@ def md(texte):
     return texte.replace("$", "\\$")
 
 
-def pct(valeur, decimales=1, signe=False):
-    texte = f"{valeur * 100:{'+' if signe else ''}.{decimales}f}".replace(".", ",")
-    return f"{texte} %"
-
-
 # ---------------------------------------------------------------------------
 # Données : lues une seule fois, puis gardées en cache
 # ---------------------------------------------------------------------------
-@st.cache_data(show_spinner="Préparation des données de l'exercice…")
+@st.cache_data(show_spinner="Préparation des données…")
 def charger():
-    """Données de l'exercice et bases de CA.
-
-    Sur le poste : calculées à partir des tables complètes de data/ (notebooks 00 à 05c et 14).
-    En ligne, où data/ n'existe pas : lues dans le paquet dashboards/donnees/ (python -m src.paquet_app).
-    """
     complet = [config.AGREGATS / "ventes_charges_boutique_mois.parquet", config.CLEAN / "fait_charges.parquet",
                config.CLEAN / "fait_ventes_variables.parquet", config.CLEAN_DIMENSIONS / "dim_produit.parquet",
                config.CLEAN_DIMENSIONS / "dim_boutique.parquet", config.SCENARIOS / f"base_canal_{ANNEE}.parquet"]
@@ -82,202 +95,244 @@ def charger():
         donnees = paquet_app.preparer_complet()
         tableau = paquet_app.bases_completes(donnees)
         bases = {nom: tableau[nom].rename_axis("id_boutique").rename("ca_base") for nom in tableau.columns}
-        source = "tables complètes de data/"
     elif paquet_app.present():
         donnees, bases = paquet_app.charger()
-        source = "paquet dashboards/donnees/"
     else:
-        manquants = [str(c.relative_to(config.ROOT)) for c in complet if not c.exists()]
-        return None, manquants
-    # Ordre d'affichage : lissage, 2021 reconduit, Random Forest
+        return None, [str(c.relative_to(config.ROOT)) for c in complet if not c.exists()]
     ordre = {nom: b for nom, b in bases.items() if not nom.startswith("Random")}
     ordre[f"{EXERCICE} reconduit"] = simulateur.base_reconduite(donnees)
     ordre.update({nom: b for nom, b in bases.items() if nom.startswith("Random")})
-    return {"donnees": donnees, "bases": ordre, "source": source}, []
+    return {"donnees": donnees, "bases": ordre}, []
 
 
 def jouer(donnees, base, reglages_):
-    """Simulation + chiffres clés."""
     r = simulateur.simuler(donnees, base, reglages_)
-    mag = r[r.type == "Magasins"].resultat_exploitation_simule
-    return r, {"ca": r.ca_net_simule.sum(), "resultat": simulateur.resultat_entreprise(r),
-               "magasins": mag.sum(), "deficitaires": int((mag < 0).sum()), "nb_magasins": len(mag)}
+    mag = r[r.type == "Magasins"]
+    return r, {"resultat": simulateur.resultat_entreprise(r), "ca": r.ca_net_simule.sum(),
+               "deficitaires": int((mag.resultat_exploitation_simule < 0).sum()), "magasins": len(mag)}
+
+
+def plan_pour_objectif(donnees, base, hypotheses, objectif):
+    """Ajoute à chaque étape la décision qui rapporte le plus, jusqu'à atteindre l'objectif."""
+    choisis, etapes = dict(hypotheses), []
+    restantes = list(DECISIONS)
+    _, courant = jouer(donnees, base, reglages(**choisis))
+    while restantes and courant["resultat"] < objectif:
+        essais = [(jouer(donnees, base, reglages(**choisis, **kw))[1], libelle, kw) for libelle, kw in restantes]
+        meilleur, libelle, kw = max(essais, key=lambda e: e[0]["resultat"])
+        if meilleur["resultat"] - courant["resultat"] < 1e5:
+            break
+        choisis.update(kw)
+        etapes.append({"Décision": libelle, "Gain": meilleur["resultat"] - courant["resultat"], "Résultat obtenu": meilleur["resultat"]})
+        restantes = [(l, k) for l, k in restantes if l != libelle]
+        courant = meilleur
+    return choisis, etapes, courant["resultat"] >= objectif
 
 
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
-st.set_page_config(page_title="Simulateur Contoso", page_icon="📊", layout="wide")
-st.title(f"Simulateur de scénarios {ANNEE}")
-st.caption(f"Contoso · compte de résultat recalculé boutique par boutique à partir de l'exercice {EXERCICE}. "
-           "Chaque levier reprend un mécanisme mesuré dans les notebooks d'analyse (06, 06b, 07, 08, 09).")
+st.set_page_config(page_title="Contoso · Simulateur 2022", page_icon="📊", layout="centered")
+st.markdown(f"""
+<style>
+  .block-container {{padding-top: 2rem; max-width: 900px;}}
+  div[data-testid="stMetric"] {{background: #EAF2EF; border-radius: 12px; padding: 14px 16px;}}
+  div[data-testid="stMetricLabel"] p {{color: {GRIS}; font-size: 0.85rem;}}
+  div[data-testid="stMetricValue"] {{color: {VERT_FONCE};}}
+  @media (max-width: 640px) {{ h1 {{font-size: 1.9rem !important;}} }}
+  .sous-titre {{color: {GRIS}; margin-top: -0.6rem; margin-bottom: 1.2rem;}}
+</style>""", unsafe_allow_html=True)
+
+st.title(f"Que rapporte chaque décision en {ANNEE} ?")
+st.markdown(f"<div class='sous-titre'>Contoso · 56 boutiques · compte de résultat recalculé boutique par boutique "
+            f"à partir de l'exercice {EXERCICE}. Choisissez un scénario : tout se recalcule.</div>", unsafe_allow_html=True)
 
 paquet, manquants = charger()
 if paquet is None:
-    st.error("Fichiers introuvables. Exécuter d'abord les notebooks 00 à 05c, puis le notebook 14 "
-             "(ou, pour la version en ligne, python -m src.paquet_app) :")
+    st.error("Données introuvables. Exécuter les notebooks 00 à 05c puis 14, ou python -m src.paquet_app :")
     st.code("\n".join(manquants))
     st.stop()
 donnees, BASES = paquet["donnees"], paquet["bases"]
+boutiques = donnees["boutiques"]
 
-# --- Barre latérale : base, scénario de départ, hypothèses et leviers
-with st.sidebar:
-    st.header("1. Point de départ")
-    nom_base = st.selectbox("Base de chiffre d'affaires", list(BASES), help="Le CA de chaque boutique si rien ne change.")
-    erreur_base = st.slider("Décalage de la base", -20, 20, 0, step=1, format="%d %%",
-                            help="Pour tester une prévision trop haute ou trop basse.") / 100
-    hausse = st.radio("Charges fixes", ["prolongée", "gelée"], horizontal=True,
-                      help=f"« prolongée » : les hausses {EXERCICE - 1} → {EXERCICE} continuent.")
+# --- 1. Choix : un scénario, ou un objectif
+mode_objectif = st.toggle("Partir d'un objectif de résultat")
+if mode_objectif:
+    objectif = st.number_input(f"Résultat d'exploitation visé en {ANNEE} (M$)", min_value=50.0, max_value=300.0,
+                               value=150.0, step=5.0) * 1e6
+    scenario = None
+else:
+    scenario = st.segmented_control("Scénario", list(SCENARIOS), default="Complet", label_visibility="collapsed") or "Sans décision"
 
-    st.header("2. Décisions")
-    preset = st.selectbox("Pré-remplir avec un scénario", list(SCENARIOS), index=0)
-    d = reglages(**SCENARIOS[preset])
-    k = lambda nom: f"{nom}|{preset}"            # une clé par scénario : changer de scénario remet les curseurs
+# Les résultats s'affichent ici ; les réglages fins sont plus bas, dans un repli
+zone_resultats = st.container()
 
-    with st.expander("Assortiment", expanded=True):
-        lancements = st.slider("Nouveautés lancées dans l'année", 0, 800,
-                               donnees["lances"] if d["lancements"] is None else d["lancements"], step=8, key=k("lanc"),
+d = reglages(**SCENARIOS.get(scenario, {}))
+k = lambda nom: f"{nom}|{scenario}"              # une clé par scénario : changer de scénario remet les réglages
+
+with st.expander("Ajuster les décisions", expanded=False):
+    if mode_objectif:
+        st.info("En mode objectif, les décisions sont choisies automatiquement. Désactivez-le pour régler vous-même.")
+    st.markdown("**Assortiment**")
+    defaut_strategie = 1 if d["lancements"] and d["lancements"] > donnees["lances"] else 0
+    strategie = st.radio("Stratégie d'assortiment", STRATEGIES, index=defaut_strategie, horizontal=True, key=k("strat"),
+                         help="Les deux stratégies agissent sur les mêmes rayons : on en choisit une seule.")
+    lancements, references = donnees["lances"], 0
+    if strategie == "Nouvelles références":
+        lancements = st.slider("Nouveautés lancées dans l'année", donnees["lances"], 800,
+                               d["lancements"] or 552, step=8, key=k("lanc"),
                                help=f"{donnees['lances']} en {EXERCICE}, 552 en 2019.")
-        nouveautes_mag = st.slider("Écart des nouveautés en magasin comblé", 0, 100, int(d["nouveautes_en_magasin"] * 100),
-                                   step=5, format="%d %%", key=k("nouv")) / 100
-    with st.expander("Charges", expanded=True):
-        choix = d["frais_maitrisables"] if isinstance(d["frais_maitrisables"], str) else "baisse en %"
-        frais = st.selectbox("Personnel, administration, informatique (magasins)", CHOIX_FRAIS,
-                             index=CHOIX_FRAIS.index(choix), key=k("frais"))
-        if frais == "baisse en %":
-            frais = st.slider("Baisse par rapport au fil de l'eau", 0, 30, 10, format="%d %%", key=k("frais_pct")) / 100
-        regroupement = st.slider("Regroupement par pays : économie sur administration et informatique", 0, 40,
-                                 int(d["regroupement_pays"] * 100), step=5, format="%d %%", key=k("pays")) / 100
-    with st.expander("Publicité des magasins"):
-        pub = st.slider("Baisse du budget", 0, 50, int(d["baisse_publicite_magasins"] * 100), step=5,
-                        format="%d %%", key=k("pub")) / 100
-        reaction = st.slider("Réaction des ventes des magasins (hypothèse)", -10.0, 0.0, 0.0, step=0.5,
-                             format="%.1f %%", key=k("reac")) / 100
-    with st.expander("Remises et retours"):
-        remises = st.selectbox("Remises en magasin", CHOIX_REMISES, index=CHOIX_REMISES.index(d["remises_magasin"]), key=k("rem"))
-        plafond = st.checkbox("Plafonner la remise à 10 % en ligne et chez le revendeur",
-                              d["plafond_remise_10_hors_magasin"], key=k("plaf"))
-        retours = st.slider("Retours évités", 0, 100, int(d["baisse_retours"] * 100), step=5, format="%d %%", key=k("ret")) / 100
+    elif strategie == "Assortiment du prototype":
+        ecart_median = int((donnees["largeur_prototype"] - boutiques.loc[boutiques.type == "Magasins", "references_vendues"]).median())
+        references = st.slider("Références remises dans chaque magasin", 0, 900, 270, step=10, key=k("refs"),
+                               help=f"Environ 270 : retour au nombre de références de 2020. Environ {ecart_median} : "
+                                    f"la largeur de {donnees['prototype'].replace('Contoso ', '').replace(' Store', '')} "
+                                    f"({entier(donnees['largeur_prototype'])} références).")
+    nouveautes_mag = st.slider("Mieux placer les nouveautés en magasin", 0, 100, int(d["nouveautes_en_magasin"] * 100),
+                               step=10, format="%d %%", key=k("nouv")) / 100
 
-    st.header("3. Hypothèses incertaines")
-    efficacite = st.slider("CA d'une nouveauté en plus, rapporté à " + str(EXERCICE), 50, 150, 100, step=5, format="%d %%",
-                           help=f"100 % = {m_dollars(donnees['ca_par_nouveaute'], 3)} par nouveauté.") / 100
-    cout = st.number_input("Coût de lancement d'une nouveauté ($)", 0, 400_000, 0, step=10_000,
-                           help="Absent des données : le seuil de rentabilité est affiché plus bas.")
+    st.markdown("**Charges des magasins**")
+    inverse_frais = {v: c for c, v in CHOIX_FRAIS.items()}
+    frais = CHOIX_FRAIS[st.selectbox("Personnel, administration, informatique", list(CHOIX_FRAIS),
+                                     index=list(CHOIX_FRAIS).index(inverse_frais[d["frais_maitrisables"]]), key=k("frais"))]
+    regroupement = st.slider("Regrouper les bureaux par pays : économie sur l'administration et l'informatique", 0, 40,
+                             int(d["regroupement_pays"] * 100), step=5, format="%d %%", key=k("pays")) / 100
+    pub = st.slider("Baisser la publicité des magasins", 0, 50, int(d["baisse_publicite_magasins"] * 100), step=5,
+                    format="%d %%", key=k("pub")) / 100
 
-hypotheses = dict(erreur_base=erreur_base, hausse_charges=hausse)
-choisis = reglages(**hypotheses, lancements=lancements, nouveautes_en_magasin=nouveautes_mag, frais_maitrisables=frais,
-                   regroupement_pays=regroupement, baisse_publicite_magasins=pub, reaction_ventes_publicite=reaction,
-                   remises_magasin=remises, plafond_remise_10_hors_magasin=plafond, baisse_retours=retours,
-                   efficacite_nouveaute=efficacite, cout_par_lancement=cout)
+    st.markdown("**Remises et retours**")
+    inverse_remises = {v: c for c, v in CHOIX_REMISES.items()}
+    remises = CHOIX_REMISES[st.selectbox("Remises en magasin", list(CHOIX_REMISES),
+                                         index=list(CHOIX_REMISES).index(inverse_remises[d["remises_magasin"]]), key=k("rem"))]
+    plafond = st.checkbox("Plafonner la remise à 10 % en ligne et chez le revendeur", d["plafond_remise_10_hors_magasin"], key=k("plaf"))
+    retours = st.slider("Retours évités", 0, 100, int(d["baisse_retours"] * 100), step=10, format="%d %%", key=k("ret")) / 100
+
+    with st.popover("Hypothèses de calcul"):
+        nom_base = st.selectbox("Prévision des ventes 2022 sans décision", list(BASES),
+                                help="Lissage saisonnier par canal (notebook 14), 2021 reconduit, ou Random Forest (notebook 10).")
+        hausse = st.radio("Charges fixes", ["prolongée", "gelée"], horizontal=True,
+                          format_func=lambda v: "Hausses de 2021 prolongées" if v == "prolongée" else "Gelées")
+        efficacite = st.slider("Ventes d'une nouveauté, par rapport à 2021", 50, 150, 100, step=5, format="%d %%") / 100
+        cout = st.number_input("Coût de lancement d'une nouveauté ($)", 0, 400_000, 0, step=10_000)
+        reaction = st.slider("Effet de la baisse de publicité sur les ventes des magasins", -10.0, 0.0, 0.0, step=0.5,
+                             format="%.1f %%") / 100
+
+hypotheses = dict(hausse_charges=hausse, efficacite_nouveaute=efficacite, cout_par_lancement=cout,
+                  reaction_ventes_publicite=reaction)
 base = BASES[nom_base]
+_, sans_decision = jouer(donnees, base, reglages(**hypotheses))
+etapes, atteint = [], True
+if mode_objectif:
+    choisis, etapes, atteint = plan_pour_objectif(donnees, base, hypotheses, objectif)
+    choisis = reglages(**choisis)
+else:
+    choisis = reglages(**hypotheses, lancements=lancements, references_par_magasin=references,
+                       nouveautes_en_magasin=nouveautes_mag, frais_maitrisables=frais, regroupement_pays=regroupement,
+                       baisse_publicite_magasins=pub, remises_magasin=remises, plafond_remise_10_hors_magasin=plafond,
+                       baisse_retours=retours)
 resultat, chiffres = jouer(donnees, base, choisis)
-_, fil = jouer(donnees, base, reglages(**hypotheses))
-reel = donnees["boutiques"]
+reel = boutiques.resultat_exploitation.sum()
 
-# --- Chiffres clés
-c1, c2, c3, c4 = st.columns(4)
-c1.metric(f"Résultat d'exploitation {ANNEE}", m_dollars(chiffres["resultat"]),
-          f"{m_dollars(chiffres['resultat'] - fil['resultat'], signe=True)} vs fil de l'eau")
-c2.metric(f"Chiffre d'affaires net {ANNEE}", m_dollars(chiffres["ca"]),
-          f"{pct(chiffres['ca'] / reel.ca_net.sum() - 1, signe=True)} vs {EXERCICE}")
-c3.metric("Résultat des magasins", m_dollars(chiffres["magasins"]),
-          f"{m_dollars(chiffres['magasins'] - fil['magasins'], signe=True)} vs fil de l'eau")
-c4.metric("Magasins déficitaires", f"{chiffres['deficitaires']} sur {chiffres['nb_magasins']}",
-          f"{chiffres['deficitaires'] - fil['deficitaires']:+d} vs fil de l'eau", delta_color="inverse")
-st.caption(md(f"Au fil de l'eau sur cette base : {m_dollars(fil['resultat'])}. "
-              f"Réel {EXERCICE} : {m_dollars(reel.resultat_exploitation.sum())}."))
+# --- 2. Résultats, affichés en haut de page
+with zone_resultats:
+    if mode_objectif:
+        if etapes:
+            plan = pd.DataFrame(etapes)
+            plan.index = range(1, len(plan) + 1)
+            st.markdown(md(f"**{'Objectif atteint' if atteint else 'Objectif hors de portée'} en {len(plan)} décision"
+                           f"{'s' if len(plan) > 1 else ''}**, dans l'ordre de ce qu'elles rapportent :"))
+            st.dataframe(plan.assign(Gain=plan.Gain.map(lambda v: m_dollars(v, signe=True)),
+                                     **{"Résultat obtenu": plan["Résultat obtenu"].map(m_dollars)}), width="stretch")
+            if not atteint:
+                st.warning(md(f"Avec toutes les décisions chiffrées, le résultat plafonne à {m_dollars(chiffres['resultat'])}."))
+        else:
+            st.success(md(f"Sans aucune décision, le résultat est déjà de {m_dollars(sans_decision['resultat'])}."))
 
-onglet_sim, onglet_scen, onglet_rob, onglet_bout = st.tabs(
-    ["D'où vient le gain", "Comparer les scénarios", "Robustesse", "Boutiques"])
+    c1, c2, c3 = st.columns(3)
+    c1.metric(f"Résultat d'exploitation {ANNEE}", m_dollars(chiffres["resultat"]),
+              f"{m_dollars(chiffres['resultat'] - reel, signe=True)} vs {EXERCICE}")
+    c2.metric("Gain des décisions", m_dollars(chiffres["resultat"] - sans_decision["resultat"], signe=True),
+              f"sans décision : {m_dollars(sans_decision['resultat'])}", delta_color="off")
+    c3.metric("Magasins déficitaires", f"{chiffres['deficitaires']} sur {chiffres['magasins']}",
+              f"{chiffres['deficitaires'] - sans_decision['deficitaires']:+d} vs sans décision", delta_color="inverse")
 
-# --- 1. Apport de chaque levier
-with onglet_sim:
     apports = resultat[[c for c in resultat.columns if c.startswith("apport : ")]].sum()
     apports.index = apports.index.str.replace("apport : ", "", regex=False).str.capitalize()
-    apports = pd.concat([apports, pd.Series({"Coût des lancements": -resultat.attrs.get("cout_lancements", 0.0)})])
-    apports = apports[apports.abs() > 1e3]
+    cout_lanc = resultat.attrs.get("cout_lancements", 0.0)
+    if cout_lanc:
+        apports["Coût des lancements"] = -cout_lanc
+    apports = apports[apports.abs() > 1e5].sort_values(ascending=False)
     if apports.empty:
-        st.info("Aucun levier activé : c'est le scénario au fil de l'eau. Choisir des décisions dans la barre latérale.")
+        st.info("Aucune décision prise : choisissez un scénario ou ajustez les décisions plus bas.")
     else:
-        t = apports.rename("gain").rename_axis("levier").reset_index().assign(M=lambda x: x.gain / 1e6)
+        t = apports.rename("gain").rename_axis("levier").reset_index()
+        t["M"] = t.gain / 1e6
         t["texte"] = t.gain.map(lambda v: m_dollars(v, signe=True))
-        barres = alt.Chart(t).mark_bar().encode(
-            x=alt.X("M:Q", title="Gain par rapport au fil de l'eau (M$)"),
-            y=alt.Y("levier:N", sort="-x", title=None, axis=alt.Axis(labelLimit=320)),
-            color=alt.condition("datum.M >= 0", alt.value("#2E7D5B"), alt.value("#C0392B")),
-            tooltip=["levier", "texte"])
-        st.altair_chart(barres + barres.mark_text(align="left", dx=4).encode(text="texte"), width="stretch")
-        st.caption("Chaque barre est l'apport d'un levier au résultat d'exploitation. "
-                   "La somme est très proche du gain total : les leviers se recoupent peu.")
+        st.markdown(f"**{t.levier.iloc[0]} : le levier qui rapporte le plus**")
+        barres = alt.Chart(t).mark_bar(cornerRadiusEnd=4, height=22).encode(
+            x=alt.X("M:Q", title=None, axis=alt.Axis(labels=False, ticks=False, grid=False, domain=False)),
+            y=alt.Y("levier:N", sort=None, title=None, axis=alt.Axis(labelLimit=260, labelFontSize=13, ticks=False, domain=False)),
+            color=alt.condition("datum.M >= 0", alt.value(VERT), alt.value(BRIQUE)),
+            tooltip=[alt.Tooltip("levier", title="Levier"), alt.Tooltip("texte", title="Gain")])
+        etiquettes = barres.mark_text(align="left", dx=6, fontSize=13, color=VERT_FONCE).encode(text="texte")
+        st.altair_chart((barres + etiquettes).properties(height=max(120, 38 * len(t))).configure_view(stroke=None),
+                        width="stretch")
 
-    resume = simulateur.resumer(resultat).reindex(ORDRE_CANAUX + ["Entreprise"])
-    resume_fil = simulateur.resumer(jouer(donnees, base, reglages(**hypotheses))[0]).reindex(ORDRE_CANAUX + ["Entreprise"])
-    tableau = pd.DataFrame({
-        "CA net": resume.ca_net.map(m_dollars),
-        "Résultat d'exploitation": resume.resultat.map(m_dollars),
-        "Gain vs fil de l'eau": (resume.resultat - resume_fil.resultat).map(lambda v: m_dollars(v, signe=True)),
-        "Boutiques": resume.boutiques.astype(int),
-        "Déficitaires": resume.deficitaires.astype(int),
-    })
-    st.subheader("Par canal")
-    st.dataframe(tableau.rename_axis("Canal"), width="stretch")
+    # Prix maximal d'un lancement, quand on relance des nouveautés
+    sup = choisis["lancements"] - donnees["lances"] if choisis["lancements"] else 0
+    if sup > 0:
+        prix_max = resultat["apport : lancements"].sum() / sup
+        st.caption(md(f"Une nouveauté supplémentaire reste rentable tant que son lancement coûte moins de "
+                      f"**{dollars(prix_max)}**."))
+    if choisis["references_par_magasin"] > 0:
+        remises_total = resultat.references_remises.sum()
+        st.caption(md(f"{entier(remises_total)} références remises dans les magasins, à "
+                      f"{dollars(donnees['valeur_reference'])} de ventes par an chacune."))
 
-    if lancements > donnees["lances"]:
-        gain_unitaire = resultat["apport : lancements"].sum() / (lancements - donnees["lances"])
-        st.info(md(f"Seuil de rentabilité d'un lancement : une nouveauté en plus rapporte {gain_unitaire:,.0f} $ ".replace(",", " ")
-                + "au résultat. Elle reste rentable tant que son coût de lancement est inférieur à ce montant."))
+    deficit = resultat[(resultat.type == "Magasins") & (resultat.resultat_exploitation_simule < 0)]
+    st.markdown(f"**Magasins encore déficitaires : {len(deficit)}**")
+    if len(deficit):
+        liste = deficit.sort_values("resultat_exploitation_simule")[["nom_boutique", "pays", "resultat_exploitation_simule"]]
+        st.dataframe(pd.DataFrame({"Magasin": liste.nom_boutique.str.replace("Contoso ", "").str.replace(" Store", ""),
+                                   "Pays": liste.pays, f"Résultat {ANNEE}": liste.resultat_exploitation_simule.map(dollars)}),
+                     hide_index=True, width="stretch", height=min(38 * len(liste) + 38, 300))
+    else:
+        st.success("Tous les magasins sont bénéficiaires avec ces décisions.")
 
-# --- 2. Les scénarios du notebook 14 sur la base choisie
-with onglet_scen:
-    lignes = []
-    for nom, kw in SCENARIOS.items():
-        _, c = jouer(donnees, base, reglages(**hypotheses, **kw))
-        lignes.append({"Scénario": nom, "Résultat": c["resultat"], "Gain": c["resultat"] - fil["resultat"],
-                       "Magasins déficitaires": c["deficitaires"]})
-    lignes.append({"Scénario": "Vos réglages", "Résultat": chiffres["resultat"], "Gain": chiffres["resultat"] - fil["resultat"],
-                   "Magasins déficitaires": chiffres["deficitaires"]})
-    comp = pd.DataFrame(lignes)
-    graphe = alt.Chart(comp.assign(M=comp.Résultat / 1e6, texte=comp.Résultat.map(m_dollars))).mark_bar().encode(
-        x=alt.X("Scénario:N", sort=None, title=None), y=alt.Y("M:Q", title=f"Résultat d'exploitation {ANNEE} (M$)"),
-        color=alt.condition(alt.datum.Scénario == "Vos réglages", alt.value("#E67E22"), alt.value("#2C6E9B")),
-        tooltip=["Scénario", "texte"])
-    st.altair_chart(graphe + graphe.mark_text(dy=-8).encode(text="texte"), width="stretch")
-    st.dataframe(comp.assign(Résultat=comp.Résultat.map(m_dollars), Gain=comp.Gain.map(lambda v: m_dollars(v, signe=True)))
-                 .set_index("Scénario"), width="stretch")
-    with st.expander("Contenu des scénarios"):
-        for nom, kw in SCENARIOS.items():
-            st.markdown(f"**{nom}** : " + (", ".join(f"`{a} = {b}`" for a, b in kw.items()) or "aucune décision"))
-
-# --- 3. Robustesse : le même jeu de décisions sur toutes les bases
-with onglet_rob:
-    st.markdown("Le gain d'une décision dépend-il de la prévision ? On rejoue **vos réglages** sur chaque base, "
-                "ainsi que sur la base choisie décalée de ±10 %.")
-    variantes = {nom: (b, 0.0) for nom, b in BASES.items()}
-    variantes[f"{nom_base} −10 %"] = (base, -0.10)
-    variantes[f"{nom_base} +10 %"] = (base, 0.10)
-    lignes = []
-    for nom, (b, decalage) in variantes.items():
-        h = dict(hypotheses, erreur_base=decalage)
-        _, avec = jouer(donnees, b, {**choisis, **h})
-        _, sans = jouer(donnees, b, reglages(**h))
-        lignes.append({"Base": nom, "Fil de l'eau": sans["resultat"], "Vos réglages": avec["resultat"],
-                       "Gain": avec["resultat"] - sans["resultat"], "Magasins déficitaires": avec["deficitaires"]})
-    rob = pd.DataFrame(lignes).set_index("Base")
-    st.dataframe(rob.assign(**{c: rob[c].map(m_dollars) for c in ["Fil de l'eau", "Vos réglages"]},
-                            Gain=rob.Gain.map(lambda v: m_dollars(v, signe=True))), width="stretch")
-    st.caption(md(f"Gain de vos réglages selon la base : de {m_dollars(rob.Gain.min())} à {m_dollars(rob.Gain.max())}. "
-                  "Le point d'arrivée bouge avec la base ; le gain des décisions beaucoup moins."))
-
-# --- 4. Détail par boutique
-with onglet_bout:
-    canaux = st.multiselect("Canaux", ORDRE_CANAUX, default=["Magasins"])
-    detail = resultat[resultat.type.isin(canaux)][["nom_boutique", "type", "pays", "ca_net", "resultat_exploitation",
-                                                     "ca_net_simule", "resultat_exploitation_simule"]].rename(columns={
-        "nom_boutique": "Boutique", "type": "Canal", "pays": "Pays", "ca_net": f"CA {EXERCICE}",
-        "resultat_exploitation": f"Résultat {EXERCICE}", "ca_net_simule": f"CA {ANNEE}",
-        "resultat_exploitation_simule": f"Résultat {ANNEE}"}).sort_values(f"Résultat {ANNEE}")
-    st.dataframe(detail, width="stretch", hide_index=True,
-                 column_config={c: st.column_config.NumberColumn(c, format="%.0f $") for c in detail.columns[3:]})
-    st.download_button("Télécharger le détail (CSV)", resultat.to_csv(index=False).encode("utf-8-sig"),
+# --- 3. Replis : détail et origine des chiffres
+with st.expander("Détail par canal et par magasin"):
+    resume = simulateur.resumer(resultat).reindex(["En ligne", "Revendeur", "Magasins", "Entreprise"])
+    resume_sans = simulateur.resumer(jouer(donnees, base, reglages(**hypotheses))[0]).reindex(resume.index)
+    st.dataframe(pd.DataFrame({
+        f"CA {ANNEE}": resume.ca_net.map(m_dollars), f"Résultat {ANNEE}": resume.resultat.map(m_dollars),
+        "Gain": (resume.resultat - resume_sans.resultat).map(lambda v: m_dollars(v, signe=True)),
+        "Déficitaires": resume.deficitaires.astype(int).astype(str) + " sur " + resume.boutiques.astype(int).astype(str),
+    }).rename_axis("Canal"), width="stretch")
+    detail = resultat.sort_values("resultat_exploitation_simule")
+    st.dataframe(pd.DataFrame({
+        "Boutique": detail.nom_boutique.str.replace("Contoso ", ""), "Canal": detail.type, "Pays": detail.pays,
+        f"CA {EXERCICE}": detail.ca_net.map(dollars), f"CA {ANNEE}": detail.ca_net_simule.map(dollars),
+        f"Résultat {EXERCICE}": detail.resultat_exploitation.map(dollars),
+        f"Résultat {ANNEE}": detail.resultat_exploitation_simule.map(dollars)}), hide_index=True, width="stretch", height=320)
+    st.download_button("Télécharger le détail (CSV)", resultat.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
                        file_name=f"simulation_{ANNEE}.csv", mime="text/csv")
+
+with st.expander("D'où viennent les chiffres"):
+    st.markdown(md(f"""
+Chaque décision reprend un mécanisme mesuré sur les ventes et les charges réelles de 2019 à {EXERCICE} :
+
+| Décision | Mesure | Notebook |
+|---|---|---|
+| Relancer des nouveautés | Une nouveauté vend environ {dollars(donnees['ca_par_nouveaute'])} par an | 06b |
+| Assortiment du prototype | Une référence en rayon vend environ {dollars(donnees['valeur_reference'])} par an et par magasin ; cible : la largeur de {donnees['prototype'].replace('Contoso ', '').replace(' Store', '')} | 06b, 11 |
+| Charges des magasins | Comptes de personnel, d'administration et d'informatique, année par année | 06 |
+| Publicité | Budget publicitaire des magasins | 06 |
+| Remises | La remise supprimée reste dans le chiffre d'affaires | 07, 09 |
+| Retours | Marge perdue sur les produits retournés | 08 |
+
+La prévision 2022 sans décision vient d'un lissage saisonnier par canal (notebook 14), comparé à un Random Forest
+(notebook 10). Le gain du scénario complet reste entre 78 et 80 M$ quelle que soit la prévision utilisée :
+**la décision ne dépend pas de la précision de la prévision.**
+
+Code, notebooks et méthode : [{DEPOT.replace('https://', '')}]({DEPOT})
+"""))
