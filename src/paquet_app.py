@@ -6,7 +6,7 @@ Ce module enregistre dans dashboards/donnees/ le strict nécessaire, déjà calc
   - boutiques.parquet   : une ligne par boutique (sortie de simulateur.preparer, exercice 2021)
   - hausses.parquet     : hausses de charges 2020 → 2021, par compte et par canal
   - parametres.json     : les mesures de l'exercice (lancements, CA d'une nouveauté…)
-  - bases.parquet       : les bases de CA 2022 par boutique (lissage saisonnier, Random Forest si disponible)
+  - bases.parquet       : les bases de CA 2022 par boutique (modèle retenu au notebook 10, base retenue ; lissage saisonnier en variante)
 Ce sont des agrégats par boutique : aucune ligne de vente ni aucun client.
 
 À relancer après le notebook 14, depuis la racine du projet :
@@ -43,7 +43,7 @@ def bases_completes(donnees):
     if chemin_rf.exists():
         rf = pd.read_parquet(chemin_rf)
         rf = rf[rf.jeu.str.startswith("Prévision")]
-        bases["Random Forest (notebook 10)"] = (rf.groupby("id_boutique").prevision.sum()
+        bases["Modèle retenu (notebook 10)"] = (rf.groupby("id_boutique").prevision.sum()
                                                 .reindex(donnees["boutiques"].id_boutique)
                                                 .fillna(simulateur.base_reconduite(donnees)))
     return pd.DataFrame({nom: b.values for nom, b in bases.items()}, index=donnees["boutiques"].id_boutique.values)
@@ -58,7 +58,7 @@ def exporter(dossier=DOSSIER):
     bases = bases_completes(donnees)
     ancien = dossier / "bases.parquet"
     if ancien.exists():
-        # La base Random Forest n'existe que si le notebook 10 a tourné sur ce poste : on garde celle du paquet sinon
+        # La prévision du notebook 10 n'existe que s'il a tourné sur ce poste : on garde celle du paquet sinon
         precedentes = pd.read_parquet(ancien)
         for nom in precedentes.columns.difference(bases.columns):
             bases[nom] = precedentes[nom].reindex(bases.index).values

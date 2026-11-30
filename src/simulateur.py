@@ -43,7 +43,8 @@ LIBELLES_TYPES = {"Online": "En ligne", "Reseller": "Revendeur", "Store": "Magas
 REGLAGES_FIL_DE_L_EAU = {
     # Hypothèses de base
     "erreur_base": 0.0,                   # la base est décalée de ce pourcentage (test de robustesse)
-    "hausse_charges": "prolongée",        # "prolongée" (hausses du dernier exercice reconduites) ou "gelée"
+    "hausse_charges": "gelée",            # "gelée" (charges de l'exercice gardées telles quelles : aucune prévision de charges)
+                                          # ou "prolongée" (hausses du dernier exercice reconduites : scénario de risque)
     # Leviers
     "lancements": None,                   # nombre de nouveautés de l'année ; None = rythme du dernier exercice
     "references_par_magasin": 0,          # références remises dans chaque magasin, sans dépasser la largeur du prototype

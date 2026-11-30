@@ -1,4 +1,5 @@
 # Projet 4 · Analyse des ventes, retours et promotions (Contoso)
+![Simulateur de scénarios 2022 (Streamlit)](docs/simulateur.png)
 
 Pourquoi un distributeur d'électronique perd-il de l'argent dans ses magasins alors qu'il reste bénéficiaire ? Ce projet suit les ventes, les charges, les promotions et les retours de 56 boutiques sur trois exercices (2019 à 2021), du chargement des données brutes jusqu'aux recommandations chiffrées.
 
@@ -50,10 +51,10 @@ L'étude porte sur le dernier exercice, 2021, qui est la situation à régler. 2
 Ce sont des pistes de réflexion pour le métier, pas des décisions : chaque levier repose sur des hypothèses explicitées dans le rapport.
 
 **Prévision et simulation de 2022 (UA3)**
-- Avec trois exercices d'historique, aucune méthode ne prévoit le chiffre d'affaires annuel à mieux qu'environ ±10 % : le lissage saisonnier (Holt-Winters) fait aussi bien que le meilleur modèle d'apprentissage (Random Forest) et sert de base. Il prévoit 664,8 M$ pour 2022 (−3,4 %).
-- Sans décision, le résultat d'exploitation tomberait à 114,1 M$ en 2022 et 52 magasins sur 54 seraient déficitaires.
-- Le scénario complet (lancements, charges, publicité, remises) le porte à 193,1 M$ (+79,0 M$), avec 19 magasins déficitaires.
-- Le classement des leviers ne change pas d'une prévision à l'autre : le gain du scénario complet reste entre 78,2 et 80,4 M$ sur cinq bases différentes. La décision ne dépend donc pas de l'erreur de prévision.
+- Avec trois exercices d'historique, aucune méthode ne prévoit le chiffre d'affaires annuel à mieux qu'environ ±10 %. Le modèle retenu au notebook 10, XGBoost (à égalité de fait avec le Random Forest), sert de base au simulateur : il prévoit 664,3 M$ pour 2022 (−3,5 %).
+- Sans décision, à charges égales à 2021 (aucune hausse de charges n'est supposée), le résultat d'exploitation tomberait à 128,5 M$ en 2022 et 48 magasins sur 54 seraient déficitaires.
+- Le scénario complet (lancements, charges, publicité, remises) le porte à 202,9 M$ (+74,4 M$), et plus aucun magasin n'est déficitaire.
+- Le classement des leviers ne change pas d'une prévision à l'autre : le gain du scénario complet reste entre 73,2 et 75,3 M$ sur cinq bases différentes. La décision ne dépend donc pas de l'erreur de prévision.
 
 ## Données
 
@@ -90,7 +91,9 @@ Le dossier `data/` n'est pas versionné : il se reconstruit avec les scripts d'e
 | | `08_q3_q4_retours` | Q3 et Q4 : patterns de retour, lien avec les remises (régression logistique) |
 | | `09_q5_remises` | Q5 : niveaux de remise et marge, par canal et par segment |
 | Prédiction | `10_prevision_ventes` | Prévision du chiffre d'affaires mensuel par boutique : modèles comparés en validation glissante, Optuna, MLflow, SHAP |
-| Prescription | `14_simulateur` | Simulateur de scénarios 2022 : base Holt-Winters, leviers chiffrés, robustesse, seuils de rentabilité |
+| Segmentation | `11_typologie_magasins` | Typologie des magasins (k-means et classification hiérarchique, stabilité par bootstrap) et magasin prototype |
+| Prescription | `12_renouvellement_references` | D'où vient la baisse des magasins (références gardées, disparues, apparues), tests, références à remettre par magasin, CA et budget d'achat |
+| Prescription | `14_simulateur` | Simulateur de scénarios 2022 : base issue du modèle retenu au notebook 10, charges de 2021, leviers chiffrés, robustesse, seuils de rentabilité |
 
 Les conclusions s'appuient sur des tests d'hypothèse (Mann-Whitney, Kruskal-Wallis, régressions) plutôt que sur de simples comparaisons de moyennes. Chaque notebook commente ses constats d'un point de vue métier.
 
@@ -101,8 +104,8 @@ projet4-contoso/
 ├── notebooks/
 │   ├── 1_preparation/          00 à 05c : inventaire, ETL, modèle en flocon, diagnostic, nettoyage, variables
 │   ├── 2_analyses/             06 à 09 : une ou deux questions de recherche par notebook
-│   ├── 3_modeles/              10 : prévision des ventes (scikit-learn, XGBoost, Optuna, MLflow, SHAP)
-│   ├── 4_prescriptif/          14 : simulateur de scénarios 2022
+│   ├── 3_modeles/              10 : prévision des ventes (scikit-learn, XGBoost, Optuna, MLflow, SHAP) ; 11 : typologie des magasins
+│   ├── 4_prescriptif/          12 : renouvellement des références ; 14 : simulateur de scénarios 2022
 │   └── executes/               copies exécutées produites par run_pipeline.py (non versionnées)
 ├── src/
 │   ├── config.py               tous les chemins et paramètres du projet, importés par les notebooks
@@ -118,7 +121,7 @@ projet4-contoso/
 │   ├── raw/                    brut, jamais modifié : professeur/, contexte/, contoso/ (Dim, Sales, Plan, Stock)
 │   ├── interim/                transformé, pas encore nettoyé
 │   ├── clean/                  nettoyé et validé : tables de faits, dimensions, agrégats
-│   └── outputs/                résultats des modèles (prévisions, scénarios, optimisation)
+│   └── outputs/                résultats des modèles (prévisions, typologie, renouvellement, scénarios)
 ├── reports/
 │   ├── figures/                graphiques exportés par les notebooks
 │   ├── livrables/              L1 et L2 (phases, backlog), L3 et L4 (rapport et présentation de l'UA2), L5
@@ -166,7 +169,7 @@ nbstripout --install            # retire les sorties des notebooks à chaque com
 
 ## Exécution
 
-Les notebooks s'exécutent dans l'ordre de leur numéro : `00`, `01`, `02`, `03`, `04`, `05`, `05b`, `05c`, puis `06b`, `06`, `07`, `08`, `09`, puis `10` et `14`. Chacun lit le dossier de l'étape précédente et écrit dans le suivant : `raw → interim → clean → outputs`.
+Les notebooks s'exécutent dans l'ordre de leur numéro : `00`, `01`, `02`, `03`, `04`, `05`, `05b`, `05c`, puis `06b`, `06`, `07`, `08`, `09`, puis `10`, `11`, `12` et `14`. Chacun lit le dossier de l'étape précédente et écrit dans le suivant : `raw → interim → clean → outputs`.
 
 `run_pipeline.py` les exécute tous dans cet ordre et range les copies exécutées dans `notebooks/executes/` :
 
@@ -207,7 +210,6 @@ Python (pandas, NumPy, SciPy, statsmodels, scikit-learn, XGBoost), Optuna, MLflo
 | Rôle | Membre |
 |---|---|
 | Product Owner | Yacine Lezoul |
-| Scrum Master | Achraf Chihab |
 | Développeur | Barnabe Landry Evouna |
 | Développeur | Mouncif Bouchachi |
 

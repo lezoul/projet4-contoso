@@ -6,7 +6,8 @@ Une page en deux parties :
   - à droite, le résultat 2022, pour l'entreprise, par canal, par pays ou pour un magasin.
 
 L'application ne calcule rien elle-même : elle transforme les choix en réglages et appelle le moteur
-src/simulateur.py, le même que le notebook 14. La prévision 2022 sans décision est celle du notebook 14.
+src/simulateur.py, le même que le notebook 14. La prévision 2022 sans décision est celle du modèle retenu au notebook 10 ;
+les charges de 2022 sont celles de 2021, gardées telles quelles.
 
 Sur le poste, elle lit les tables complètes de data/. En ligne (Streamlit Community Cloud), data/ n'existe pas :
 elle lit le paquet dashboards/donnees/, écrit par python -m src.paquet_app après le notebook 14.
@@ -31,6 +32,7 @@ from src.simulateur import reglages
 EXERCICE = config.EXERCICE                       # 2021 : dernier exercice connu
 ANNEE = EXERCICE + 1                             # 2022 : année simulée
 DEPOT = "https://github.com/lezoul/projet4-contoso"
+BASE_RETENUE = "Modèle retenu (notebook 10)"   # prévision 2022 sans décision, comme dans le notebook 14
 VERT, VERT_FONCE, BRIQUE, GRIS = "#2E5E55", "#17332E", "#B5523B", "#5E6B68"
 
 # Noms des leviers tels qu'affichés
@@ -92,13 +94,18 @@ def charger():
     if all(c.exists() for c in complet):
         donnees = paquet_app.preparer_complet()
         tableau = paquet_app.bases_completes(donnees)
-        base = tableau.iloc[:, 0].rename_axis("id_boutique").rename("ca_base")
+        bases = {nom: tableau[nom].rename_axis("id_boutique").rename("ca_base") for nom in tableau.columns}
     elif paquet_app.present():
         donnees, bases = paquet_app.charger()
-        base = next(iter(bases.values()))
     else:
         return None, None
-    return donnees, base
+    # Point de départ : la prévision du modèle retenu au notebook 10, comme dans le notebook 14.
+    # Si le notebook 10 n'a pas tourné sur ce poste, on reprend celle du paquet de l'application.
+    if BASE_RETENUE not in bases and paquet_app.present():
+        bases.update(paquet_app.charger()[1])
+    if BASE_RETENUE not in bases:
+        raise FileNotFoundError("Prévision du notebook 10 absente : exécuter le notebook 10, puis python -m src.paquet_app.")
+    return donnees, bases[BASE_RETENUE]
 
 
 def jouer(donnees, base, r):
@@ -140,8 +147,8 @@ def aide(texte):
 
 
 def prevu_magasins(compte):
-    """Montant prévu en 2022 sans décision, pour l'ensemble des magasins."""
-    return float((b[f"{compte} {ex}"] * b.type.map(1 + donnees["hausses"][compte]))[mag].sum())
+    """Montant de l'exercice (charges gardées telles quelles en 2022), pour l'ensemble des magasins."""
+    return float(b.loc[mag, f"{compte} {ex}"].sum())
 
 
 st.title(f"Simulateur {ANNEE}")
@@ -177,7 +184,7 @@ with gauche:
         aide("Magasin par magasin : chacun revient à ce qu'il dépensait en 2019.")
         for cle, compte in [("personnel", "Personnel"), ("administration", "Administration"), ("informatique", "Informatique")]:
             st.slider(f"Baisser : {compte.lower()}", 0, 50, step=1, format="−%d %%", key=cle)
-            aide(f"Prévu en {ANNEE} sans décision : {m_dollars(prevu_magasins(compte))} pour les 54 magasins.")
+            aide(f"{EXERCICE} : {m_dollars(prevu_magasins(compte))} pour les 54 magasins.")
         st.slider("Baisser : publicité", 0, 50, step=1, format="−%d %%", key="publicite")
         aide(f"Budget publicitaire des magasins en {EXERCICE} : {m_dollars(b.loc[mag, 'publicite'].sum())}.")
 
@@ -314,7 +321,7 @@ with droite:
 
     with st.expander("D'où viennent les chiffres"):
         st.markdown(md(f"""
-- **Sans décision** : le chiffre d'affaires {ANNEE} prévu (notebook 14), et les hausses de charges de {EXERCICE} reconduites.
+- **Sans décision** : le chiffre d'affaires {ANNEE} prévu par le modèle retenu au notebook 10 (XGBoost), et les charges de {EXERCICE} gardées telles quelles : aucune hausse n'est supposée.
 - **Chaque décision** reprend ce qui a été mesuré sur les ventes et les charges réelles de 2019 à {EXERCICE}
   (notebooks 06 à 09 et 11), puis le compte de résultat de chaque boutique est recalculé.
 - Code et méthode : [{DEPOT.replace('https://', '')}]({DEPOT})

@@ -140,14 +140,14 @@ def test_references_plafonnees_a_la_largeur_du_prototype(donnees):
 
 @besoin_donnees
 def test_baisse_par_compte(donnees):
-    """Une baisse de 10 % du personnel des magasins rapporte 10 % du personnel prévu des magasins, et rien d'autre."""
+    """Une baisse de 10 % du personnel des magasins rapporte 10 % de leur personnel, et rien d'autre."""
     s, d = simulateur, donnees
     base = s.base_reconduite(d)
     sans = s.simuler(d, base, s.reglages())
     avec = s.simuler(d, base, s.reglages(baisse_par_compte={"Personnel": 0.10}))
     b, ex = d["boutiques"], d["exercice"]
     mag = b.type == "Magasins"
-    prevu = (b[f"Personnel {ex}"] * b.type.map(1 + d["hausses"]["Personnel"]))[mag].sum()
+    prevu = b[f"Personnel {ex}"][mag].sum()                     # charges gelées par défaut : le niveau de l'exercice
     gain = s.resultat_entreprise(avec) - s.resultat_entreprise(sans)
     assert abs(gain - 0.10 * prevu) < 1
     assert avec.loc[~mag.values, "frais_generaux_simules"].equals(sans.loc[~mag.values, "frais_generaux_simules"])
@@ -156,3 +156,8 @@ def test_baisse_par_compte(donnees):
 def test_compte_inconnu_refuse():
     with pytest.raises(KeyError):
         reglages(baisse_par_compte={"Loyers et immobilier": 0.1})
+
+
+def test_charges_gelees_par_defaut():
+    """Sans réglage, aucune hausse de charges n'est inventée : les charges restent celles de l'exercice."""
+    assert reglages()["hausse_charges"] == "gelée"
